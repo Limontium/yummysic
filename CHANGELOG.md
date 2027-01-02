@@ -1,3 +1,18 @@
+# Yummysic 0.3.4
+
+- Added a shell installer for x86_64 Arch, Omarchy, Ubuntu 24.04 or newer, and Fedora. The same script installs or updates the latest stable build and verifies its SHA256 checksum.
+- The Ubuntu and Fedora installer uses the prebuilt portable archive and adds a desktop entry. The app is installed under your home directory.
+
+## Install or upgrade
+
+Quit Yummysic before upgrading. [Download the installer](https://raw.githubusercontent.com/Limontium/yummysic/v0.3.4/scripts/install.sh), then run:
+
+```sh
+sh install.sh
+```
+
+For manual installation, verify the release assets with `sha256sum --ignore-missing -c SHA256SUMS`. On Arch or Omarchy, run `sudo pacman -U ./yummysic-omarchy-0.3.4-1-x86_64.pkg.tar.zst`. For the portable build, extract `yummysic-0.3.4-x86_64.tar.gz` and run `./yummysic/start`.
+
 # Yummysic 0.3.3
 
 - Choose where to keep Spotify credentials and the Soloist key: the system keyring, this session only, or an explicitly selected local file. Sign-out clears saved credentials and reports when the keyring cannot confirm removal.
