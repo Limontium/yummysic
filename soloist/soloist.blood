@@ -78,6 +78,7 @@ priv struct Fetch { h: u64, packed: Vec<u8>, quiet: bool }
 
 pub struct Soloist {
     priv config: Config
+    priv session_data: str = ""
     priv state: State = .Off
     priv events: Vec<Event> = []
     priv now: Now = Now {}
@@ -108,6 +109,17 @@ pub struct Soloist {
 priv const SECOND: u64 = 1_000_000_000
 
 pub fn Soloist.new(move config: Config) -> Soloist { Soloist { config } }
+priv fn Soloist.data_dir(s: Soloist) -> str {
+    if s.session_data.is_empty() { "${s.config.folder}/data" } else { s.session_data.clone() }
+}
+
+pub fn Soloist.use_session_data(mut s: Soloist, dir: str) needs { World } {
+    if s.session_data != dir {
+        s.stop()
+        s.session_data = dir.clone()
+    }
+}
+
 pub fn Soloist.state(s: Soloist) -> State { s.state.clone() }
 pub fn Soloist.now(s: Soloist) -> Now { s.now.clone() }
 /// Its id among Spotify's devices, "" until it is known.
@@ -130,22 +142,57 @@ pub fn Soloist.has_key(s: Soloist) -> bool needs { librespot.LinuxCalls } { (key
 
 /// Keeps a key in the keyring; false when it can not be one. Whether Spotify takes it shows only when it plays.
 pub fn Soloist.take_key(mut s: Soloist, text: str) -> bool needs { World } fails { Trouble } {
+    let dir = s.session_data.clone()
+    s.take_key_in(text, dir)?
+}
+
+pub fn Soloist.take_key_in(mut s: Soloist, text: str, dir: str) -> bool needs { World } fails { Trouble } {
     let key = text.trim()
     if key.is_empty() || key.len() > 4096 { return false }
     for i in 0..key.len() { if key.byte(i) <= ' ' || key.byte(i) > '~' { return false } }
     provide { librespot.Vault.Linux(s.config.entry.clone(), s.config.testing) } { try { librespot.Vault.save(std.bytes.of_str(key))? } catch { _ => fail .Keyring } }
+    let started = !(s.state is .Off)
+    s.use_session_data(dir)
     s.doubt = false
-    if s.state != .Off {
-        // A download that runs already goes on.
+    if started {
         if s.child is .Some(_) { s.stop() }
         s.start()
     }
     true
 }
 
+priv fn erase_data(dir: str) -> bool needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+        true
+    } catch { _ => false }
+}
+
+priv fn Soloist.erase_session_data(s: Soloist) -> bool needs { std.sys.Fs } {
+    if s.session_data.is_empty() { return true }
+    if !erase_data(s.session_data) { return false }
+    std.sys.Fs.create_dir_mode(s.session_data, 448) ?? {}
+    true
+}
+
+/// Clears pairing and the API key but keeps the downloaded program.
+pub fn Soloist.sign_out(mut s: Soloist) -> bool needs { World } {
+    s.stop()
+    let persistent = erase_data("${s.config.folder}/data")
+    let temporary = s.erase_session_data()
+    let vault = provide { librespot.Vault.Linux(s.config.entry.clone(), s.config.testing) } {
+        try { librespot.Vault.erase()?
+            true } catch { _ => false }
+    }
+    s.account = ""
+    s.device = ""
+    persistent && temporary && vault
+}
+
 /// Ends it and removes everything: key, pairing, program and what it kept of songs.
 pub fn Soloist.forget(mut s: Soloist) needs { World } {
     s.stop()
+    let _ = s.erase_session_data()
     provide { librespot.Vault.Linux(s.config.entry.clone(), s.config.testing) } { librespot.Vault.erase() ?? () }
     std.sys.Fs.remove_tree(s.config.folder) ?? ()
     std.sys.Fs.remove_tree(s.config.cache) ?? ()
@@ -196,10 +243,8 @@ priv fn give_up(mut s: Soloist, t: Trouble) needs { World } {
 priv fn put_down(mut s: Soloist) needs { World } {
     if s.line != 0 { librespot.Web.hang_up(s.line) }
     s.line = 0
-    if s.child is .Some(c) {
-        finish(c)
-        std.sys.Fs.remove("${s.config.folder}/data/credentials/api_key") ?? ()
-    }
+    if s.child is .Some(c) { finish(c) }
+    std.sys.Fs.remove("${s.data_dir()}/credentials/api_key") ?? ()
     s.child = .None
     s.said = ""
     let was = s.now.clone()
@@ -246,11 +291,11 @@ priv fn look_for_build(mut s: Soloist, quiet: bool) needs { World } {
 }
 
 priv fn launch_it(mut s: Soloist, key: str) needs { World } fails { Trouble } {
-    let (data, program) = ("${s.config.folder}/data", "${s.config.folder}/program/soloist")
+    let (data, program) = (s.data_dir(), "${s.config.folder}/program/soloist")
     try {
         std.sys.Fs.make_dir_all(s.config.folder)?
         std.sys.Fs.make_dir_all(s.config.cache)?
-        if !std.sys.Fs.exists(data)? { std.sys.Fs.create_dir_mode(data, 448)? }
+        if s.session_data.is_empty() && !std.sys.Fs.exists(data)? { std.sys.Fs.create_dir_mode(data, 448)? }
         // One that outlived us, against all care, would hold the folder.
         let old = std.num.parse_i32((std.sys.Fs.read_text("$data/soloist.pid") ?? "").trim()) ?? 0
         if Linux.runs(old, std.sys.Fs.resolve(program)?) == 1 {
@@ -400,7 +445,7 @@ priv fn ended(mut s: Soloist, code: i32) needs { World } {
     if std.sys.Clock.now() - s.began > 60 * SECOND { s.failures = 0 }
     if s.child is .Some(c) { Linux.close(c.fd) }
     s.child = .None
-    std.sys.Fs.remove("${s.config.folder}/data/credentials/api_key") ?? ()
+    std.sys.Fs.remove("${s.data_dir()}/credentials/api_key") ?? ()
     put_down(mut s)
     if code == 10 {
         // The build has run out, whatever we thought.
@@ -418,7 +463,7 @@ priv fn ended(mut s: Soloist, code: i32) needs { World } {
 /// Listens on the WebSocket, and opens it as soon as its port is known.
 priv fn talk(mut s: Soloist) needs { World } {
     if s.line == 0 {
-        let port = std.num.parse_u64((std.sys.Fs.read_text("${s.config.folder}/data/ws.port") ?? return).trim()) ?? return
+        let port = std.num.parse_u64((std.sys.Fs.read_text("${s.data_dir()}/ws.port") ?? return).trim()) ?? return
         if port == 0 || port > 65_535 { return }
         s.line = librespot.Web.talk("ws://127.0.0.1:$port")
         if s.line == 0 { return }
@@ -430,7 +475,7 @@ priv fn talk(mut s: Soloist) needs { World } {
                 .Auth(in) => signed(mut s, in),
                 .Queue(q) => s.events.push(.Queue(q.clone())),
                 .Refused(why) => {
-                    log(s, "refused: $why")
+                    log(s, "playback refused")
                     s.events.push(.Refused(why.clone()))
                 },
                 .Changed | .Nothing => {},

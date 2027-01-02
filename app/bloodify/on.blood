@@ -379,7 +379,8 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Undo => s.undo(false, mut cmds)
         .Redo => s.undo(true, mut cmds)
         .Close => {
-            if s.side_menu { s.side_menu = false } else if s.menu is .Some(_) || s.palette is .Some(_) || s.dialog is .Some(_) || s.adder is .Some(_) { s.close_all() }
+            if s.storage_for is .Some(_) { s.storage_for = .None }
+            else if s.side_menu { s.side_menu = false } else if s.menu is .Some(_) || s.palette is .Some(_) || s.dialog is .Some(_) || s.adder is .Some(_) { s.close_all() }
             else if s.solo.open { s.solo_on_(.SoloClose, mut cmds) }
             else if s.halt is .Some(_) { s.happen(.HaltClose, mut cmds) }
             else if s.side_find { s.happen(.SideFind(false), mut cmds) }
@@ -445,17 +446,28 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .HaltAccount => {
             s.halt = .None
-            s.asks.push(.SignOut)
+            s.ask_sign_out()
         }
         .Hush(id) => s.toasts.retain { t => t.id != id }
         .Line(key) => s.select_queued(key, mut cmds)
-        .SignIn => {
-            s.no_entry = ""
-            s.guest = false
-            s.who = .Waiting
-            s.asks.push(.SignIn)
+        .SignIn => if s.in_panel { s.ask_sign_in() } else { s.storage_for = .Some(.Spotify) }
+        .StorageCancel => s.storage_for = .None
+        .StoragePicked(mode) => if std.mem.replace(mut s.storage_for, .None) is .Some(who) {
+            match who {
+                .Spotify => {
+                    s.spotify_storage = mode
+                    s.ask_sign_in()
+                }
+                .Soloist => {
+                    s.solo.bad = ""
+                    s.solo.rekey = false
+                    s.solo_asks.push(.Key { text: s.solo.text.trim(), storage: mode })
+                    s.solo.state = .Starting
+                    s.solo.text = ""
+                }
+            }
         }
-        .SignOut => s.asks.push(.SignOut)
+        .SignOut => s.ask_sign_out()
         .Guest => {
             s.who = .Guest
             s.guest = true
@@ -1485,4 +1497,22 @@ priv fn State.wake(mut s: State, mut cmds: ui.Cmds<Msg>) {
         s.sleeping = true
         cmds.after(std.time.millis(2600), .Quiet)
     }
+}
+
+priv fn State.ask_sign_in(mut s: State) {
+    s.no_entry = ""
+    s.guest = false
+    s.who = .Waiting
+    s.asks.push(.SignIn)
+}
+
+priv fn State.ask_sign_out(mut s: State) {
+    s.spotify_signed_out = true
+    s.asks.push(.SignOut)
+    s.solo_asks.push(.SignOut)
+    s.solo.on = false
+    s.solo.done = false
+    s.solo.begun = false
+    s.keys_for = 0
+    s.told_for = 0
 }

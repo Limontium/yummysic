@@ -27,11 +27,8 @@ fn State.solo_on_(mut s: State, m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.wishes.push(.Browse("https://developer.spotify.com/dashboard/soloist"))
                 cmds.focus(ui.Id.none())
             } else {
-                s.solo.bad = ""
-                s.solo.rekey = false
-                s.solo_asks.push(.Key(s.solo.text.trim()))
-                s.solo.state = .Starting
-                s.solo.text = ""
+                s.storage_for = .Some(.Soloist)
+                cmds.focus(ui.Id.none())
             }
             .Hear => if !(s.solo.hears is .Asking) { s.solo_asks.push(.Listen) }
             .Bad => {
@@ -204,7 +201,7 @@ fn draw_solo(mut v: ui.View<Msg>, look: Look, s: State) {
     let h: f32 = 366.0
     let step = s.solo_step()
     let (nth, title, text, button): (u64, str, str, str) = match step {
-        .Key => (0, if s.solo.found { "Found your key" } else { "Get your key" }, if s.solo.found { "It was on your clipboard. It goes into the system keyring." } else { "Soloist, a small helper from Spotify, plays the songs. It needs a free key: make one on Spotify's page and copy it." }, if s.solo.text.trim().is_empty() { "Open Spotify's page" } else { "Go on" })
+        .Key => (0, if s.solo.found { "Found your key" } else { "Get your key" }, if s.solo.found { "It was on your clipboard. Choose where to keep it on the next step." } else { "Soloist, a small helper from Spotify, plays the songs. It needs a free key: make one on Spotify's page and copy it." }, if s.solo.text.trim().is_empty() { "Open Spotify's page" } else { "Go on" })
         .Fetch => (0, if s.solo.state is .Fetching { .. } { "Downloading from Spotify" } else { "Starting" }, "Nothing to do. It goes on by itself.", "")
         .Pair => (1, "Choose Yummysic in Spotify", "Open Spotify, the app or the web player, and play something. Then pick \"Yummysic\" in its list of devices.\nOnly this once.", "")
         .Hear | .Done => (2, "Almost there", "Nothing to do. It goes on by itself.", "")

@@ -25,6 +25,7 @@ pub fn State.news(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
 priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
     match move n {
         .SignedIn { name } => {
+            s.spotify_signed_out = false
             let of = number_of(name)
             if !s.in_panel && !s.solo.done && s.keys_for != of && s.told_for != of { s.asks.push(.TryKeys) }
             s.who = .In { name }
@@ -198,6 +199,16 @@ priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
             if yes { s.keys_for = number_of(name) } else if !s.play.on && !s.solo.done && !s.solo.open && (s.halt is .None) { s.halt = .Some(Halt { refused: .Account, early: true }) }
         }
         .Solo { state, hears } => s.solo_news(state, hears, mut cmds)
+        .SoloKeyStored(storage) => s.solo_storage = storage
+        .SoloKeyStorageFailed => {
+            s.solo.state = .NeedsKey
+            s.solo.bad = "Could not store the key. Paste it again and choose another storage option."
+        }
+        .StorageCleanupFailed => {
+            let why = "Could not confirm removal from all credential stores. Check the system keyring."
+            s.no_entry = why.clone()
+            s.say(why, .Grave, mut cmds)
+        }
         .SoloKeyBad => {
             s.solo.state = .NeedsKey
             s.solo.bad = "That doesn't look like a key. Copy the whole of it."

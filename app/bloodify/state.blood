@@ -29,6 +29,20 @@ pub enum Spot {
     Now
 }
 
+@derive(Copy, Eq, bind.Pack)
+pub enum CredentialStorage { Keyring, Session, File }
+
+pub fn CredentialStorage.code(mode: CredentialStorage) -> i32 {
+    match mode { .Keyring => 1, .Session => 2, .File => 3 }
+}
+
+pub fn storage_from_code(code: i32) -> CredentialStorage {
+    match code { 2 => .Session, 3 => .File, _ => .Keyring }
+}
+
+@derive(Copy, Eq)
+pub enum StorageFor { Spotify, Soloist }
+
 pub enum Msg {
     Nothing
     /// Once a second while a song is loading.
@@ -180,6 +194,8 @@ pub enum Msg {
     Hush(u64)
     Line(u64)
     SignIn
+    StoragePicked(CredentialStorage)
+    StorageCancel
     SignOut
     Guest
     AddFolder
@@ -404,6 +420,10 @@ pub struct State {
     pub lib: Library = Library {}
     pub queue: Queue = Queue {}
     pub who: Who = .Asking
+    pub storage_for: Option<StorageFor> = .None
+    pub spotify_storage: CredentialStorage = .Keyring
+    pub spotify_signed_out: bool = false
+    pub solo_storage: CredentialStorage = .Keyring
     /// The person chose to go without Spotify; it holds from one time to the next.
     pub guest: bool = false
     /// Why the last sign-in failed, for the page that asks for one.
@@ -637,6 +657,9 @@ pub enum News {
     KeysGiven(bool)
     Solo { state: SoloState, hears: Hears }
     SoloKeyBad
+    SoloKeyStored(CredentialStorage)
+    SoloKeyStorageFailed
+    StorageCleanupFailed
     /// The made-up library, whole.
     Pretend
     BetterResult { ticket: u64, words: Words, reason: str }

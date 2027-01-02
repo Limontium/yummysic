@@ -1411,9 +1411,104 @@ static int32_t vault_file_delete(const uint8_t *s, size_t sn, const uint8_t *a, 
     return 0;
 }
 
+enum vault_mode { VAULT_LEGACY, VAULT_KEYRING, VAULT_SESSION, VAULT_FILE };
+
+struct vault_secret {
+    size_t size;
+    uint8_t bytes[];
+};
+
+static GMutex vault_lock;
+static GHashTable *vault_modes;
+static GHashTable *vault_session;
+
+static void clear_session_secret(gpointer data) {
+    struct vault_secret *secret = data;
+    explicit_bzero(secret->bytes, secret->size);
+    free(secret);
+}
+
+void bm_key_storage(const uint8_t *s, size_t sn, int32_t mode) {
+    char *service = dup_bytes(s, sn);
+    if (!service) return;
+    g_mutex_lock(&vault_lock);
+    if (!vault_modes) vault_modes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
+    g_hash_table_replace(vault_modes, service, GINT_TO_POINTER(mode));
+    g_mutex_unlock(&vault_lock);
+}
+
+static enum vault_mode key_storage(const uint8_t *s, size_t sn) {
+    char *service = dup_bytes(s, sn);
+    if (!service) return VAULT_KEYRING;
+    g_mutex_lock(&vault_lock);
+    enum vault_mode mode = vault_modes ? GPOINTER_TO_INT(g_hash_table_lookup(vault_modes, service)) : VAULT_LEGACY;
+    g_mutex_unlock(&vault_lock);
+    free(service);
+    return mode;
+}
+
+int32_t bm_key_ready(const uint8_t *s, size_t sn) {
+    if (key_storage(s, sn) != VAULT_KEYRING) return 1;
+    SecretService *service = secret_service_get_sync(SECRET_SERVICE_NONE, NULL, NULL);
+    if (!service) return 0;
+    SecretCollection *collection = secret_collection_for_alias_sync(service, SECRET_COLLECTION_DEFAULT,
+                                                                    SECRET_COLLECTION_NONE, NULL, NULL);
+    bool ready = collection != NULL;
+    if (collection) g_object_unref(collection);
+    g_object_unref(service);
+    return ready;
+}
+
+static int32_t session_key_set(const uint8_t *s, size_t sn, const uint8_t *a, size_t an,
+                               const uint8_t *d, size_t dn) {
+    char id[64];
+    if (!vault_file_path("", s, sn, a, an, id, sizeof(id))) return -EINVAL;
+    if (dn > SIZE_MAX - sizeof(struct vault_secret)) return -EOVERFLOW;
+    struct vault_secret *secret = malloc(sizeof(*secret) + dn);
+    char *name = strdup(id);
+    if (!secret || !name) { free(secret); free(name); return -ENOMEM; }
+    secret->size = dn;
+    memcpy(secret->bytes, d, dn);
+    g_mutex_lock(&vault_lock);
+    if (!vault_session) vault_session = g_hash_table_new_full(g_str_hash, g_str_equal, free, clear_session_secret);
+    g_hash_table_replace(vault_session, name, secret);
+    g_mutex_unlock(&vault_lock);
+    return 0;
+}
+
+static int32_t session_key_get(const uint8_t *s, size_t sn, const uint8_t *a, size_t an,
+                               uint8_t *out, size_t cap, uint64_t *n) {
+    char id[64];
+    if (!vault_file_path("", s, sn, a, an, id, sizeof(id))) return -EINVAL;
+    int32_t rc = BM_KEY_NOT_FOUND;
+    g_mutex_lock(&vault_lock);
+    struct vault_secret *secret = vault_session ? g_hash_table_lookup(vault_session, id) : NULL;
+    if (secret) {
+        rc = BM_KEY_BUF_SMALL;
+        if (secret->size <= cap) {
+            *n = secret->size;
+            memcpy(out, secret->bytes, secret->size);
+            rc = 0;
+        }
+    }
+    g_mutex_unlock(&vault_lock);
+    return rc;
+}
+
+static void session_key_delete(const uint8_t *s, size_t sn, const uint8_t *a, size_t an) {
+    char id[64];
+    if (!vault_file_path("", s, sn, a, an, id, sizeof(id))) return;
+    g_mutex_lock(&vault_lock);
+    if (vault_session) g_hash_table_remove(vault_session, id);
+    g_mutex_unlock(&vault_lock);
+}
+
 int32_t bm_key_set(const uint8_t *s, size_t sn, const uint8_t *a, size_t an,
                    const uint8_t *d, size_t dn, int32_t quiet) {
     (void)quiet;
+    enum vault_mode mode = key_storage(s, sn);
+    if (mode == VAULT_SESSION) return session_key_set(s, sn, a, an, d, dn);
+    if (mode == VAULT_FILE) return vault_file_set(s, sn, a, an, d, dn);
     char *svc = dup_bytes(s, sn);
     char *acc = dup_bytes(a, an);
     if (!svc || !acc) { free(svc); free(acc); return -ENOMEM; }
@@ -1440,12 +1535,15 @@ int32_t bm_key_set(const uint8_t *s, size_t sn, const uint8_t *a, size_t an,
         return 0;
     }
     if (err) g_error_free(err);
-    return vault_file_set(s, sn, a, an, d, dn);
+    return mode == VAULT_LEGACY ? vault_file_set(s, sn, a, an, d, dn) : -ENOKEY;
 }
 
 int32_t bm_key_get(const uint8_t *s, size_t sn, const uint8_t *a, size_t an,
                    uint8_t *out, size_t cap, uint64_t *n, int32_t quiet) {
     (void)quiet;
+    enum vault_mode mode = key_storage(s, sn);
+    if (mode == VAULT_SESSION) return session_key_get(s, sn, a, an, out, cap, n);
+    if (mode == VAULT_FILE) return vault_file_get(s, sn, a, an, out, cap, n);
     char *svc = dup_bytes(s, sn);
     char *acc = dup_bytes(a, an);
     if (!svc || !acc) { free(svc); free(acc); return -ENOMEM; }
@@ -1470,12 +1568,23 @@ int32_t bm_key_get(const uint8_t *s, size_t sn, const uint8_t *a, size_t an,
         secret_password_free(pw);
         return rc;
     }
-    if (err) g_error_free(err);
-    return vault_file_get(s, sn, a, an, out, cap, n);
+    if (err) {
+        g_error_free(err);
+        if (mode == VAULT_KEYRING) return BM_KEY_NOT_FOUND;
+    }
+    int32_t rc = vault_file_get(s, sn, a, an, out, cap, n);
+    if (mode == VAULT_KEYRING && rc == 0 && bm_key_set(s, sn, a, an, out, *n, quiet) != 0) {
+        explicit_bzero(out, *n);
+        *n = 0;
+        return BM_KEY_NOT_FOUND;
+    }
+    return rc;
 }
 
 int32_t bm_key_delete(const uint8_t *s, size_t sn, const uint8_t *a, size_t an, int32_t quiet) {
     (void)quiet;
+    enum vault_mode mode = key_storage(s, sn);
+    session_key_delete(s, sn, a, an);
     char *svc = dup_bytes(s, sn);
     char *acc = dup_bytes(a, an);
     if (!svc || !acc) { free(svc); free(acc); return -ENOMEM; }
@@ -1489,6 +1598,11 @@ int32_t bm_key_delete(const uint8_t *s, size_t sn, const uint8_t *a, size_t an, 
     bool had_err = (err != NULL);
     if (err) g_error_free(err);
     int32_t frc = vault_file_delete(s, sn, a, an);
+    if (mode != VAULT_LEGACY) {
+        if (frc != 0 && frc != BM_KEY_NOT_FOUND) return frc;
+        // A missing service cannot confirm deletion of an older keyring entry.
+        if (had_err) return -ENOKEY;
+    }
     if (removed || frc == 0) return 0;
     if (had_err) return frc;
     return BM_KEY_NOT_FOUND;

@@ -1113,3 +1113,21 @@ test "F11 requests fullscreen and Ctrl F keeps its search binding" {
     r.turn(look, .Key { key: ch('f'), mods: ui.Mods { cmd: true } })
     assert r.s.wishes.is_empty() && r.s.filtering
 }
+
+test "choosing credential storage starts sign-in and saves only the policy" {
+    let s = State { who: .Out }
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, .SignIn, mut cmds)
+    assert s.storage_for is .Some(.Spotify)
+    assert s.asks.is_empty()
+    on(mut s, .StoragePicked(.Session), mut cmds)
+    assert s.who is .Waiting
+    assert s.storage_for is .None
+    assert s.asks.any({ x => x is .SignIn })
+    let restored = State {}
+    restored.restore(s.saved())
+    assert restored.spotify_storage is .Session
+    on(mut s, .SignOut, mut cmds)
+    assert s.asks.any({ x => x is .SignOut })
+    assert s.solo_asks.any({ x => x is .SignOut })
+}
