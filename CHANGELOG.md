@@ -1,3 +1,20 @@
+# Yummysic 0.3.3
+
+- Choose where to keep Spotify credentials and the Soloist key: the system keyring, this session only, or an explicitly selected local file. Sign-out clears saved credentials and reports when the keyring cannot confirm removal.
+- The Omarchy package installs DejaVu Sans so the renderer can start on a system without a sans-serif font.
+- Removed the unused desktop shader worker. Album Art and the web panel remain available.
+
+## Upgrade
+
+Quit Yummysic from the tray. Verify the downloaded package before installing.
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+sudo pacman -U ./yummysic-omarchy-0.3.3-1-x86_64.pkg.tar.zst
+```
+
+For the portable build, extract `yummysic-0.3.3-x86_64.tar.gz` and run `./yummysic/start`.
+
 # Yummysic 0.3.2
 
 - On exit, Yummysic saves the latest queue, playback position and volume after pending checkpoints finish. If the final write fails, the previous playback checkpoint is kept.

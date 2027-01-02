@@ -11,12 +11,13 @@ pub enum ToSolo {
     ToggleShuffle(u64)
     /// The person has agreed: what is missing is fetched from Spotify.
     Start
-    Key(str)
+    Key { text: str, storage: CredentialStorage }
     /// Asks Linux whether we may hear Soloist, for the pictures and the equalizer.
     Listen
     Off
     /// Removes the key, the pairing and the program.
     Forget
+    SignOut
     Quit
 }
 
@@ -572,8 +573,11 @@ priv fn Solo.end(move p: Solo) needs { SoloWorld } {
 }
 
 /// The thread. `silent` never touches the system's sound.
-pub fn solo_on(silent: bool, config: soloist.Config, inbox: std.sync.Channel<ToSolo>, library: std.sync.Channel<ToLibrary>, news: std.sync.Channel<News>, told: std.sync.Channel<Told>, now: std.sync.Mutex<Now>, ring: std.sync.Mutex<Ring>, wake: () -> ()) needs { SoloWorld } {
+pub fn solo_on(silent: bool, config: soloist.Config, storage: CredentialStorage, session_dir: str, inbox: std.sync.Channel<ToSolo>, library: std.sync.Channel<ToLibrary>, news: std.sync.Channel<News>, told: std.sync.Channel<Told>, now: std.sync.Mutex<Now>, ring: std.sync.Mutex<Ring>, wake: () -> ()) needs { SoloWorld } {
+    let saved_storage = storage
+    librespot.LinuxCalls.key_storage(config.entry, storage.code())
     let p = Solo { s: soloist.Soloist.new(config.clone()), check: .None, tap: .None, speaker: .None, eq: sound.Eq.new(), hears: .Unknown, block: [], next: .None, stale: [], sought: .None }
+    if storage is .Session { p.s.use_session_data(session_dir) }
     defer Solo.end(move p)
     loop {
         let nap = if p.tap is .Some(_) { 20 } else if p.hears is .Asking { 50 } else { p.s.wait_ms() }
@@ -584,9 +588,36 @@ pub fn solo_on(silent: bool, config: soloist.Config, inbox: std.sync.Channel<ToS
             match move x {
                 .Quit => return
                 .Start => p.s.start()
-                .Key(text) => {
-                    let good = p.s.take_key(text) ?? false
-                    if good { p.s.start() } else { let _ = news.try_send(.SoloKeyBad) }
+                .Key { text, storage } => {
+                    let stored = false
+                    if storage is .Session && session_dir.is_empty() {
+                        let _ = news.try_send(.SoloKeyStorageFailed)
+                    } else {
+                        let dir = if storage is .Session { session_dir.clone() } else { "" }
+                        librespot.LinuxCalls.key_storage(config.entry, storage.code())
+                        stored = try {
+                            let good = p.s.take_key_in(text, dir)?
+                            if !good { let _ = news.try_send(.SoloKeyBad) }
+                            good
+                        } catch { _ => {
+                            let _ = news.try_send(.SoloKeyStorageFailed)
+                            false
+                        } }
+                        if stored {
+                            saved_storage = storage
+                            let _ = news.try_send(.SoloKeyStored(storage))
+                            if p.s.state() is .Off { p.s.start() }
+                        } else {
+                            librespot.LinuxCalls.key_storage(config.entry, saved_storage.code())
+                        }
+                    }
+                }
+                .SignOut => {
+                    p.obey(.Stop)
+                    p.unhear()
+                    p.tapped = 0
+                    if !p.s.sign_out() { let _ = news.try_send(.StorageCleanupFailed) }
+                    p.hears = .Unknown
                 }
                 .Listen => if !silent && (p.check is .None) {
                     p.hears = .Asking

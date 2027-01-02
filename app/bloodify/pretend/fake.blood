@@ -25,7 +25,7 @@ pub fn scene(name: str) -> Vec<(u64, Msg)> {
         "play" => [(2500, .PlayList { uri: LIKED, mixed: false })]
         "next" => [(2500, .PlayList { uri: LIKED, mixed: false }), (4500, .Next), (6000, .Next)]
         "seek" => [(2500, .PlayList { uri: LIKED, mixed: false }), (4500, .Seek(0.93))]
-        "signin" => [(500, .SignIn)]
+        "signin" => [(500, .SignIn), (550, .StoragePicked(.Keyring))]
         "find" => [(2500, .Go(.Search)), (2600, .Query("two")), (2650, .Query("two words"))]
         "make" => [(2500, .NewListOf([0, 1])), (2600, .DialogText("Made here")), (2700, .DialogOk), (6000, .Undo)]
         "playstage" => [(2500, .PlayList { uri: LIKED, mixed: false }), (3000, .Stage(true))]

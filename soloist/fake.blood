@@ -41,6 +41,27 @@ priv fn play_scene(scene: str, at: str) needs { soloist.World, std.sys.Stdio } f
     let s = soloist.Soloist.new(soloist.Config { folder: "$at/s", cache: "$at/c", rest_after_ms: if scene == "rest" || scene == "renew" { 800 } else { 60_000 }, entry: "Blood music test", testing: true })
     let all: Vec<soloist.Event> = []
     let data = "$at/s/data"
+    if scene == "session" {
+        let runtime = "$at/session"
+        std.sys.Fs.create_dir_mode(runtime, 448)?
+        std.sys.Fs.write("$runtime/paired", [])?
+        std.sys.Fs.write("$at/s/debug", [])?
+        librespot.LinuxCalls.key_storage("Blood music test", 2)
+        s.use_session_data(runtime)
+        must(s.take_key("synthetic-vault-initial")?, "uses the session key", s)?
+        s.start()
+        ready(mut s, mut all)?
+        must(s.take_key("synthetic-vault-replacement")?, "replaces the session key", s)?
+        ready(mut s, mut all)?
+        let copied = std.sys.Fs.read_text("$runtime/credentials/api_key") ?? ""
+        must(copied == "synthetic-vault-replacement", "hands the helper the replacement", s)?
+        must(!std.sys.Fs.exists("$data/credentials/api_key")?, "no key in persistent data", s)?
+        let _ = s.sign_out()
+        must(!s.has_key() && s.pid() is .None && !std.sys.Fs.exists("$runtime/credentials/api_key")? && !std.sys.Fs.exists("$runtime/paired")?, "key and pairing removed", s)?
+        let log = std.sys.Fs.read_text("$at/s/debug.log") ?? ""
+        must(!log.contains("synthetic-vault-"), "no key in the log", s)?
+        return
+    }
     if scene == "real" {
         // Spotify's own program, unpacked, looked at and given a made-up key, but not started.
         let day = soloist.install("$at/s", std.sys.Fs.read("$at/real.tar.gz")?)?

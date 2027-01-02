@@ -53,6 +53,7 @@ struct Lines {
     /// How many orders Soloist was sent: they are counted apart, as some go to both.
     solo_nth: u64 = 0
     keeper: Keeper
+    spotify_storage: CredentialStorage
     forgetter: Forgetter = Forgetter {}
     /// What Now Playing shows: the playing and whether it runs.
     shown: (u64, bool, u32)
@@ -99,13 +100,18 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
         let t1 = fork { provide { sound.Linux } { play_on(quiet, deck, library, told, now, ring) { DesktopCalls.wake() } } }
         // Read first: the session is opened with the song from the last time.
         let s = State.started(d.state)
+        if !quiet { librespot.LinuxCalls.key_storage("Bloodify", s.spotify_storage.code()) }
+        let runtime = "/dev/shm/yummysic-soloist-${DesktopCalls.pid()}-$began"
+        let session_dir = if (try std.sys.Fs.create_dir_mode(runtime, 448)).ok() is .Some(_) { runtime } else { "" }
         // Asked for before anything else, so that it is the first thing the session does.
         if s.restored() is .Some((uri, ms)) { let _ = deck.try_send(.Prime { uri, ms }) }
         let first = if s.restored() is .Some((uri, _)) { uri } else { "" }
-        let t2 = fork { if mode.pretend { pretend_on(library, news) { DesktopCalls.wake() } } else { library_on(mode.config.clone(), first, library, news, deck, solo, { url => if quiet { std.sys.Fs.write_atomic("${d.state}/browse", url) ?? {} } else { DesktopCalls.browse(url) } }) { DesktopCalls.wake() } } }
+        let signed_out = s.spotify_signed_out
+        let t2 = fork { if mode.pretend { pretend_on(library, news) { DesktopCalls.wake() } } else { library_on(mode.config.clone(), first, !quiet, signed_out, library, news, deck, solo, { url => if quiet { std.sys.Fs.write_atomic("${d.state}/browse", url) ?? {} } else { DesktopCalls.browse(url) } }) { DesktopCalls.wake() } } }
         let t3 = fork { provide { std.tasks.PoolTasks } { work_on(d.covers, d.made_up, chores, painted, news) { DesktopCalls.wake() } } }
         let t4 = fork { provide { std.tasks.PoolTasks } { work_on(d.covers, d.made_up, chores, painted, news) { DesktopCalls.wake() } } }
-        let t5 = fork { solo_on(quiet, soloist.Config { folder: "${d.state}/soloist", cache: "${d.cache}/soloist", entry: if quiet { "Bloodify Soloist test" } else { "Bloodify Soloist" }, testing: quiet }, solo, library, news, told, now, ring) { DesktopCalls.wake() } }
+        let solo_storage = s.solo_storage
+        let t5 = fork { solo_on(quiet, soloist.Config { folder: "${d.state}/soloist", cache: "${d.cache}/soloist", entry: if quiet { "Bloodify Soloist test" } else { "Bloodify Soloist" }, testing: quiet }, solo_storage, session_dir, solo, library, news, told, now, ring) { DesktopCalls.wake() } }
         let saver = fork { save_on(saves) }
         if s.place is .List(u) { let _ = library.try_send(.Ask(.List(u.clone()))) }
         s.tell_volume()
@@ -124,13 +130,18 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
         // Drain earlier snapshots before writing the final one. The saver only does local I/O.
         let _ = saver.join()
         s.ended(d.state)
-        if !mode.quiet { DesktopWindow.leave() }
+        if !mode.quiet {
+            if !session_dir.is_empty() { std.sys.Fs.remove_tree(session_dir) ?? {} }
+            std.sys.Fs.remove("${d.state}/soloist/data/credentials/api_key") ?? {}
+            DesktopWindow.leave()
+        }
         let _ = t0.join()
         let _ = t1.join()
         let _ = t2.join()
         let _ = t3.join()
         let _ = t4.join()
         let _ = t5.join()
+        if !session_dir.is_empty() { std.sys.Fs.remove_tree(session_dir) ?? {} }
     }
     out
 }
@@ -138,14 +149,14 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
 priv fn window_loop(
     mode: Mode, d: Dirs, mut s: State, began: u64, news: std.sync.Channel<News>, told: std.sync.Channel<Told>, deck: std.sync.Channel<ToPlayer>, late: std.sync.Channel<ToPlayer>, library: std.sync.Channel<ToLibrary>, chores: std.sync.Channel<Chore>,
     saves: std.sync.Channel<Snapshot>, painted: std.sync.Channel<Painted>, solo: std.sync.Channel<ToSolo>, now: std.sync.Mutex<Now>, each: (u64, State) -> bool,
-) -> u8 needs { DesktopCalls, DesktopWindow, ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+) -> u8 needs { DesktopCalls, DesktopWindow, ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs, librespot.LinuxCalls } {
     let bare = mode.quiet && !mode.window
     let r = if bare { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
     defer r.close()
     let kind: Type = .SerifGeist
     let look = Look { covers: Covers.new(), visual: ui.ImageId.none(), level: 0.0, title: kind.title_scale() }
     defer look.close()
-    let l = Lines { hands: Hands.new(), keeper: Keeper.new(s), shown: (0, false, 0) }
+    let l = Lines { hands: Hands.new(), keeper: Keeper.new(s), spotify_storage: s.spotify_storage, shown: (0, false, 0) }
     let dressed = false
     let turns: u64 = 0
     let script: u64 = 0
@@ -342,6 +353,10 @@ priv fn window_loop(
 
         // What the state wants of the others
         if s.asks.any({ a => a is .Library }) { look.covers.forget_missing() }
+        if !mode.quiet && s.spotify_storage != l.spotify_storage {
+            librespot.LinuxCalls.key_storage("Bloodify", s.spotify_storage.code())
+            l.spotify_storage = s.spotify_storage
+        }
         s.for_solo(solo, mut l.solo_nth)
         now.with { mut x => x.solo = s.solo.now }
         if mode.lag > 0 { l.hands.pass(mut s, library, late, chores) } else { l.hands.pass(mut s, library, deck, chores) }

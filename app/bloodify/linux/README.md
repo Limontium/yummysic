@@ -83,6 +83,12 @@ The Bloodify directory names and keyring service IDs are retained for upgrades. 
 - Settings and the library's last state: `$XDG_DATA_HOME/bloodify`, usually `~/.local/share/bloodify`
 - Covers and heard songs: `$XDG_CACHE_HOME/bloodify`, usually `~/.cache/bloodify`
 
+## Credential storage
+
+Choose storage when signing in to Spotify or adding a Soloist key. The system keyring uses Secret Service. If it is unavailable, choose session-only storage or explicitly allow a local unencrypted file with mode 0600. The setting is remembered. Session-only credentials stay in memory and disappear when Yummysic exits. While Soloist runs in session-only mode, its helper data lives in a private directory on `/dev/shm`. Yummysic removes that directory on normal exit.
+
+Existing fallback files can migrate to the keyring when Secret Service becomes available. The file is removed after the keyring confirms the write. Sign out clears the credential stores and Soloist pairing. Yummysic reports when it cannot confirm removal, for example when it cannot reach the keyring.
+
 ## What is missing
 
 - AAC, ALAC and AIFF files don't play, and are left out of the list.

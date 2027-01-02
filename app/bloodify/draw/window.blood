@@ -47,10 +47,27 @@ pub fn draw(mut v: ui.View<Msg>, look: Look, s: State) {
         if s.solo.open { draw_solo(mut v, look, s) }
         if s.dialog is .Some(d) { draw_dialog(mut v, s, d) }
         if s.halt is .Some(h) { draw_halt(mut v, s, h) }
+        if s.storage_for is .Some(who) { draw_credential_storage(mut v, s, who) }
         draw_toasts(mut v, s)
         if s.drag is .Some(d) && d.live { draw_dragged(mut v, s, d) }
         draw_tip(mut v, s)
         keys(mut v, s)
+    }
+}
+
+fn draw_credential_storage(mut v: ui.View<Msg>, s: State, who: StorageFor) {
+    draw_behind(mut v, 0.78)
+    let w = std.f32.min(460.0, s.w - 24.0)
+    let h = 264.0
+    float(mut v, "storage", (s.w - w) * 0.5, (s.h - h) * 0.5, w, h) { v =>
+        v.col("in", ui.Box { h: .Fill, gap: 7.0, align: .Center, justify: .Center }) { v =>
+            v.text("title", if who is .Spotify { "Spotify sign-in storage" } else { "Soloist key storage" }, v.style(type_of(21.0, HALF, TEXT)))
+            pill(mut v, "keyring", "System keyring", "", true, .StoragePicked(.Keyring))
+            pill(mut v, "session", "This session only", "", false, .StoragePicked(.Session))
+            pill(mut v, "file", "Local file (unencrypted)", "", false, .StoragePicked(.File))
+            words_button(mut v, "cancel", "Cancel", type_of(14.5, MEDIUM, DIM), .StorageCancel)
+            v.on_key(.Escape, ui.Mods {}, .StorageCancel)
+        }
     }
 }
 

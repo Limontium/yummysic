@@ -91,15 +91,20 @@ pub bundle LibraryWorld = { librespot.World, std.sys.Clock }
 
 
 /// The thread.
-pub fn library_on(move config: librespot.Config, first: str, inbox: std.sync.Channel<ToLibrary>, news: std.sync.Channel<News>, deck: std.sync.Channel<ToPlayer>, solo: std.sync.Channel<ToSolo>, browse: str -> (), wake: () -> ()) needs { librespot.World } {
+pub fn library_on(move config: librespot.Config, first: str, check_vault: bool, signed_out_at_start: bool, inbox: std.sync.Channel<ToLibrary>, news: std.sync.Channel<News>, deck: std.sync.Channel<ToPlayer>, solo: std.sync.Channel<ToSolo>, browse: str -> (), wake: () -> ()) needs { librespot.World, librespot.LinuxCalls } {
     let d = Desk { config }
     // Its key is asked for with the sign-in: the song that is to play at once.
-    let song: Option<librespot.Uri> = if first.is_empty() || first.starts_with("file:") { .None } else { (try librespot.Uri.parse(first)).ok() }
+    let song: Option<librespot.Uri> = if signed_out_at_start || first.is_empty() || first.starts_with("file:") { .None } else { (try librespot.Uri.parse(first)).ok() }
     let wait: i64 = 2
+    let signed_out = signed_out_at_start
+    if signed_out {
+        let _ = news.try_send(.SignedOut)
+        wake()
+    }
     loop {
         // Whether only another sign-in helps.
         let shut = false
-        let got = try { Option.Some(librespot.Session.open(d.config.clone(), song)?) } catch { e => {
+        let got: Option<librespot.Session> = if signed_out { .None } else { try { Option.Some(librespot.Session.open(d.config.clone(), song)?) } catch { e => {
             if e is .SignedOut { let _ = news.try_send(.SignedOut) } else {
                 shut = e is .Refused { .. } | .NeedsPremium
                 d.offline = !shut
@@ -107,7 +112,7 @@ pub fn library_on(move config: librespot.Config, first: str, inbox: std.sync.Cha
             }
             wake()
             .None
-        } }
+        } } }
         let after: After = .Again
         if move got is .Some(s) {
             wait = 2
@@ -115,17 +120,15 @@ pub fn library_on(move config: librespot.Config, first: str, inbox: std.sync.Cha
             after = d.serve(mut s, inbox, news, deck, solo, wake)
             librespot.Session.close(move s)
             if after is .SignedOut {
-                librespot.sign_out() ?? {}
-                librespot.Disk.clear()
+                signed_out = true
+                clear_sign_in(news, wake)
                 d = Desk { config: d.config.clone() }
-                let _ = news.try_send(.SignedOut)
-                wake()
             }
         }
         // Without a session only a sign-in, or time, helps.
         let until = std.sys.Clock.now() + wait.to_u64() * 1_000_000_000
         wait = std.num.min(wait * 2, 60)
-        let out = shut || after is .SignedOut || nobody()
+        let out = shut || signed_out || nobody()
         // What waited for this session gets its answer too: the player asks only once.
         while d.pending.find_index({ x => x is .Errand(_) }) is .Some(i) {
             if move (try d.pending.remove(i)).ok() is .Some(.Errand(e)) { turn_away(e, deck, out) } else { break }
@@ -146,8 +149,21 @@ pub fn library_on(move config: librespot.Config, first: str, inbox: std.sync.Cha
                         let _ = news.try_send(.Failed { ticket, why: "No connection to Spotify: nothing was changed" })
                         wake()
                     }
-                    if a is .SignIn && out {
-                        if d.sign_in(news, browse, wake) { break }
+                    if a is .SignOut {
+                        signed_out = true
+                        out = true
+                        song = .None
+                        clear_sign_in(news, wake)
+                        d = Desk { config: d.config.clone() }
+                    }
+                    if a is .SignIn {
+                        if check_vault && librespot.LinuxCalls.key_ready("Bloodify") == 0 {
+                            let _ = news.try_send(.SignInFailed("System keyring unavailable. Choose session-only or local file storage."))
+                            wake()
+                        } else if d.sign_in(news, browse, wake) {
+                            signed_out = false
+                            break
+                        }
                     }
                     if a is .Kept { clear } {
                         tell_kept(clear, news)
@@ -159,6 +175,17 @@ pub fn library_on(move config: librespot.Config, first: str, inbox: std.sync.Cha
         }
         if after is .Quit { return }
     }
+}
+
+priv fn clear_sign_in(news: std.sync.Channel<News>, wake: () -> ()) needs { librespot.Vault, librespot.Disk } {
+    let removed = try {
+        librespot.sign_out()?
+        true
+    } catch { _ => false }
+    librespot.Disk.clear()
+    let _ = news.try_send(.SignedOut)
+    if !removed { let _ = news.try_send(.StorageCleanupFailed) }
+    wake()
 }
 
 /// The answer to what the player asks while there is no session.

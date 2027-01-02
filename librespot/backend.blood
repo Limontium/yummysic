@@ -19,6 +19,8 @@ pub shareable extern service LinuxCalls {
     priv fn ws_send(h: u64, message: [u8]) = "bm_ws_send"
     priv fn ws_ping(h: u64, send: i32) -> i64 = "bm_ws_ping"
     priv fn ws_drop(h: u64) = "bm_ws_drop"
+    pub fn key_storage(service: [u8], mode: i32) = "bm_key_storage"
+    pub fn key_ready(service: [u8]) -> i32 = "bm_key_ready"
     priv fn key_set(service: [u8], account: [u8], data: [u8], quiet: i32) -> i32 = "bm_key_set"
     priv fn key_get(service: [u8], account: [u8], mut out: [u8], mut n: u64, quiet: i32) -> i32 = "bm_key_get"
     priv fn key_delete(service: [u8], account: [u8], quiet: i32) -> i32 = "bm_key_delete"

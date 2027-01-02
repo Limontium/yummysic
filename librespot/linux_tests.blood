@@ -49,3 +49,19 @@ test "linux disk layer round-trip" {
         assert Disk.size() == 0
     }
 }
+
+test "linux vault session keys are replaced in memory and never written through to the file" {
+    let name = "Yummysic session vault regression"
+    provide { LinuxCalls, Vault.Linux(name.clone(), true) } {
+        LinuxCalls.key_storage(name, 2)
+        assert Vault.load()? is .None
+        Vault.save(b"synthetic first value")?
+        Vault.save(b"synthetic replacement")?
+        assert Vault.load()? is .Some(got) && got == b"synthetic replacement"
+        LinuxCalls.key_storage(name, 3)
+        assert Vault.load()? is .None
+        LinuxCalls.key_storage(name, 2)
+        Vault.erase() ?? {}
+        assert Vault.load()? is .None
+    }
+}
