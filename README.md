@@ -27,19 +27,18 @@ Yummysic finds out as you sign in, says so, and offers another way: **Settings â
 
 It needs Premium, takes some more memory, and Spotify may refuse single accounts there too.
 
-## Install
+## Install or update
 
-Download [Yummysic 0.3.0](https://github.com/Limontium/yummysic/releases/tag/v0.3.0) for x86_64 Linux. Quit Bloodify from the tray before upgrading. Keep SHA256SUMS beside the downloaded file and check that its name appears with an OK result.
+On x86_64 Arch, Omarchy, Ubuntu 24.04 or newer, and Fedora, run the same installer for a fresh installation or an update. Quit Yummysic before updating.
 
-```bash
-sha256sum --ignore-missing -c SHA256SUMS
-sudo pacman -U ./yummysic-omarchy-0.3.0-1-x86_64.pkg.tar.zst
-yummysic
+```sh
+curl -fLO https://raw.githubusercontent.com/Limontium/yummysic/main/scripts/install.sh
+sh install.sh
 ```
 
-Accept replacement of `bloodify-omarchy` if prompted. Your existing settings, library and credentials stay in their original locations. Update custom shortcuts to `yummysic`.
+From a repository checkout, run `sh scripts/install.sh` instead. The installer checks the latest stable download against `SHA256SUMS`. On Arch and Omarchy it installs the package with pacman. On Ubuntu and Fedora it installs system dependencies and extracts the prebuilt app into `${XDG_DATA_HOME:-$HOME/.local/share}/yummysic-install`. This directory contains the executable, fonts, bundled WebGPU library and launcher. The installer removes the downloaded archive after use. Installation requires no source checkout or compiler. Your settings and library are stored separately in `${XDG_DATA_HOME:-$HOME/.local/share}/bloodify`. Launch **Yummysic** from the application menu.
 
-For the portable build, extract `yummysic-0.3.0-x86_64.tar.gz` and run `./yummysic/start`. The launcher loads the bundled WebGPU library. See [Linux dependencies and source builds](app/bloodify/linux/README.md) and [release notes](CHANGELOG.md).
+For manual installation, download the package or portable archive from the [latest release](https://github.com/Limontium/yummysic/releases/latest) and check it against the release's `SHA256SUMS`. Install the Arch package with `sudo pacman -U ./yummysic-omarchy-*.pkg.tar.zst`. For the portable archive, extract it and run `./yummysic/start`. See [Linux dependencies and source builds](app/bloodify/linux/README.md) and [release notes](CHANGELOG.md).
 
 ## What it does
 
